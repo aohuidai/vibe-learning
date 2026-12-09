@@ -3,7 +3,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <link rel="stylesheet" href="/_vendor/katex/katex.min.css">
 <style>
-/* 学习页：一问一答。学习者问，Claude 答，每个回答配一张图。别的都不要。 */
+/* 学习页：一问一答。学习者问，Antigravity 答，每个回答配一张图。别的都不要。 */
 :root {
   color-scheme: light dark;
   --paper: #F2F4F7;
@@ -94,6 +94,9 @@ a { color: var(--accent); }
 .md h1, .md h2, .md h3, .md h4 { font-size: 1.05em; margin: .9em 0 .3em; }
 .md table { border-collapse: collapse; display: block; overflow-x: auto; }
 .md td, .md th { border: 1px solid var(--rule); padding: 4px 8px; }
+.md .katex { font-size: 1.04em; }
+.md .katex-display { overflow-x: auto; overflow-y: hidden; max-width: 100%; margin: .5em 0; }
+.model-pick { font: inherit; font-size: 12.5px; color: var(--ink); max-width: 175px; height: 32px; padding: 0 8px; }
 
 /* ---------- 骨架 ---------- */
 .app { height: 100%; display: grid; grid-template-rows: auto minmax(0, 1fr); grid-template-columns: minmax(0, 1fr); }
@@ -189,7 +192,7 @@ button.trail-i:hover { color: var(--accent); }
 .send.stop { background: var(--ink); color: var(--sheet); }
 #ask-status { margin-top: 6px; }
 
-/* ---------- 选中一段：问 Claude、标记 ---------- */
+/* ---------- 选中一段：追问、标记 ---------- */
 mark.hl { background: var(--marker); color: var(--marker-ink); border-radius: 2px; cursor: pointer; }
 tspan.hl { fill: var(--r-causes); font-weight: 700; cursor: pointer; }
 tspan.cm { text-decoration: underline; cursor: pointer; }
@@ -317,7 +320,7 @@ tspan.cm.on { fill: var(--accent); }
 .v-bottom { margin: 0; font-size: 14px; color: var(--ink-2); }
 small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5; font-weight: 400; }
 
-/* draw：Claude 自己画的图（SVG）。颜色、字体从页面继承，图里写 style="fill:var(--accent)" 这样的颜色变量 */
+/* draw：AI 自己画的图（SVG）。颜色、字体从页面继承，图里写 style="fill:var(--accent)" 这样的颜色变量 */
 .dw svg { display: block; width: 100%; height: auto; margin: 0 auto; overflow: visible; fill: var(--ink); font-family: var(--f-body); font-size: 14px; }
 .card .dw { cursor: zoom-in; }
 
@@ -542,6 +545,7 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
   .grid { padding-left: 14px; padding-right: 14px; }
   .a { padding: 16px; }
   .q { font-size: 18px; }
+  .model-pick { max-width: 135px; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; animation: none !important; }
@@ -556,6 +560,7 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
     <nav class="parts-nav" id="parts-nav" aria-label="这一集分几段" hidden><button type="button" data-part="pre">预习</button><button type="button" data-part="learn">学</button><button type="button" data-part="review">复习</button></nav>
     <button type="button" class="btn" id="btn-video" hidden>视频</button>
     <button type="button" class="btn" id="btn-retells" data-go="~r" hidden>复述</button>
+    <select class="btn sm model-pick" id="model-pick" aria-label="切换模型" title="切换 Antigravity 模型"></select>
     <button type="button" class="btn" id="btn-map" title="所有页和问题画成一张地图">地图</button>
   </header>
 
@@ -609,12 +614,13 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
   const KINDS = { draw: '图', steps: '一步步的图', tree: '组成', web: '关系', flow: '流程', compare: '对比', cause: '因果', analogy: '类比', layers: '分层', instance: '实物', timeline: '历史', scale: '尺度', formula: '公式' };
   const REL = { contains: '包含', partOf: '属于', isa: '是一种', kind: '它的一种', needs: '依赖', usedBy: '被依赖', causes: '导致', because: '起因', contrast: '对比', extends: '延伸', example: '例子' };
   const ERR = {
-    no_cli: '这台电脑上找不到 claude 命令。装好 Claude Code 后，重新打开学习页。',
-    service_down: '连不上本机服务，它可能关了。点一下 Vibe Learning 图标，或者在 Claude Code 里打 /vibe-learning，再回来问。',
-    rate_limited: 'Claude 现在太忙，或者你的用量到上限了。过一会儿再试。',
-    session_expired: 'Claude Code 没有登录。在终端运行 claude 登录一次，再回来问。',
+    no_cli: '这台电脑上找不到 agy 命令。先装好 Antigravity CLI 后，重新打开学习页。',
+    service_down: '连不上本机服务，它可能关了。点一下 Vibe Learning 图标，或者在 Antigravity 里说「打开 Vibe Learning」，再回来问。',
+    rate_limited: 'Antigravity 现在太忙，或者你的模型额度到上限了。可以切一个模型或过一会儿再试。',
+    session_expired: 'Antigravity CLI 没有登录。先登录反重力桌面端，或在终端运行 agy 登录一次，再回来问。',
     prompt_too_large: '这次带的材料太长了。换个更具体的问题试试。',
-    network: '连不上 Claude。先看看终端里的 Claude Code 能不能用；上网要开代理的话，打开代理再问一次。',
+    network: '连不上 Antigravity。先看看终端里的 agy 能不能用；上网要开代理的话，打开代理再问一次。',
+    bad_model: '当前选中的模型不可用。请在顶栏换一个模型再试。',
     upstream_error: '连接中断了。再问一次试试。',
   };
 
@@ -623,7 +629,7 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
     DOMPurify.addHook('afterSanitizeAttributes', (el) => {
       if (el.tagName === 'A' && /^https?:/i.test(el.getAttribute('href') || '')) { el.setAttribute('target', '_blank'); el.setAttribute('rel', 'noopener'); }
     });
-    // Claude 画的图只能引用图里自己的东西：链接只留 #id，样式里不许 url(外面的地址)
+    // AI 画的图只能引用图里自己的东西：链接只留 #id，样式里不许 url(外面的地址)
     DOMPurify.addHook('uponSanitizeAttribute', (node, data) => {
       if (node.namespaceURI !== SVG_NS) return;
       const v = String(data.attrValue || '');
@@ -631,13 +637,138 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
       else if (/url\(\s*['"]?(?!#)/i.test(v)) data.keepAttr = false;
     });
   }
+  // 从 Markdown 正文里先摘出公式（跳过代码块、行内代码、转义 \$ 和货币金额），避免 marked 破坏 LaTeX 语法
+  function extractMath(src) {
+    const slots = [];
+    const nonce = 'VLMATH' + Math.random().toString(36).slice(2, 8);
+    const put = (expr, display, raw) => {
+      const token = nonce + 'X' + slots.length + 'END';
+      slots.push({ token, expr, display, raw });
+      return token;
+    };
+    let out = '';
+    const n = src.length;
+    let i = 0;
+    const isEsc = (pos) => { let k = 0; while (pos - 1 - k >= 0 && src[pos - 1 - k] === '\\') k++; return k % 2 === 1; };
+    while (i < n) {
+      // 围栏代码块（``` 或 ~~~）整段跳过
+      if (i === 0 || src[i - 1] === '\n') {
+        const fm = /^([ \t]{0,3})(`{3,}|~{3,})/.exec(src.slice(i));
+        if (fm) {
+          const ch = fm[2][0], len = fm[2].length;
+          let j = src.indexOf('\n', i);
+          if (j < 0) { out += src.slice(i); break; }
+          j++;
+          while (j < n) {
+            const nl = src.indexOf('\n', j);
+            const lineEnd = nl < 0 ? n : nl;
+            const line = src.slice(j, lineEnd);
+            if (new RegExp('^[ \\t]{0,3}' + ch + '{' + len + ',}[ \\t]*$').test(line)) { j = nl < 0 ? n : nl + 1; break; }
+            j = nl < 0 ? n : nl + 1;
+          }
+          out += src.slice(i, j);
+          i = j;
+          continue;
+        }
+      }
+      // 行内代码（`...`）整段跳过
+      if (src[i] === '`' && !isEsc(i)) {
+        let k = 0; while (i + k < n && src[i + k] === '`') k++;
+        const ticks = src.slice(i, i + k);
+        let j = i + k;
+        let end = -1;
+        while (j < n) {
+          const idx = src.indexOf(ticks, j);
+          if (idx < 0) break;
+          if (src[idx - 1] !== '`' && src[idx + k] !== '`') { end = idx + k; break; }
+          j = idx + 1;
+        }
+        if (end > 0) { out += src.slice(i, end); i = end; continue; }
+        out += ticks; i += k; continue;
+      }
+      // 块级公式 \[...\]
+      if (src[i] === '\\' && src[i + 1] === '[' && !isEsc(i)) {
+        let j = i + 2, end = -1;
+        while (j < n - 1) {
+          if (src[j] === '\\' && src[j + 1] === ']' && !isEsc(j)) { end = j; break; }
+          j++;
+        }
+        if (end > i + 2 && src.slice(i + 2, end).trim()) {
+          out += put(src.slice(i + 2, end).trim(), true, src.slice(i, end + 2));
+          i = end + 2;
+          continue;
+        }
+      }
+      // 行内公式 \(...\)
+      if (src[i] === '\\' && src[i + 1] === '(' && !isEsc(i)) {
+        let j = i + 2, end = -1;
+        while (j < n - 1) {
+          if (src[j] === '\\' && src[j + 1] === ')' && !isEsc(j)) { end = j; break; }
+          j++;
+        }
+        if (end > i + 2 && src.slice(i + 2, end).trim()) {
+          out += put(src.slice(i + 2, end).trim(), false, src.slice(i, end + 2));
+          i = end + 2;
+          continue;
+        }
+      }
+      // 块级公式 $$...$$
+      if (src[i] === '$' && src[i + 1] === '$' && !isEsc(i)) {
+        let j = i + 2, end = -1;
+        while (j < n - 1) {
+          if (src[j] === '$' && src[j + 1] === '$' && !isEsc(j)) { end = j; break; }
+          j++;
+        }
+        if (end > i + 2 && src.slice(i + 2, end).trim()) {
+          out += put(src.slice(i + 2, end).trim(), true, src.slice(i, end + 2));
+          i = end + 2;
+          continue;
+        }
+      }
+      // 行内公式 $...$（不跨行，开头后不能是空白，结尾前不能是空白，结尾后不能紧跟数字，避免把 $100 或 $5 和 $10 误判成公式）
+      if (src[i] === '$' && src[i + 1] !== '$' && !isEsc(i) && i + 1 < n && !/\s/.test(src[i + 1])) {
+        let j = i + 1, end = -1;
+        while (j < n && src[j] !== '\n') {
+          if (src[j] === '$' && !isEsc(j)) {
+            if (src[j + 1] === '$') { j += 2; continue; }
+            if (!/\s/.test(src[j - 1]) && !/[0-9]/.test(src[j + 1] || '')) { end = j; break; }
+          }
+          j++;
+        }
+        if (end > i + 1 && src.slice(i + 1, end).trim()) {
+          out += put(src.slice(i + 1, end).trim(), false, src.slice(i, end + 1));
+          i = end + 1;
+          continue;
+        }
+      }
+      out += src[i++];
+    }
+    return { text: out, slots };
+  }
   function md(src) {
     const text = String(src == null ? '' : src);
+    const { text: safe, slots } = window.katex ? extractMath(text) : { text, slots: [] };
+    let html;
     if (window.marked && window.DOMPurify) {
-      try { return DOMPurify.sanitize(marked.parse(text, { breaks: true, gfm: true })); } catch { /* 退回纯文本 */ }
+      try { html = DOMPurify.sanitize(marked.parse(safe, { breaks: true, gfm: true })); } catch { /* 退回纯文本 */ }
     }
-    return text.split(/\n{2,}/).map((p) => '<p>' + esc(p).replace(/\n/g, '<br>') + '</p>').join('');
+    if (html == null) html = safe.split(/\n{2,}/).map((p) => '<p>' + esc(p).replace(/\n/g, '<br>') + '</p>').join('');
+    for (const s of slots) {
+      let rendered = esc(s.raw);
+      try { rendered = katex.renderToString(s.expr, { displayMode: s.display, throwOnError: false, strict: 'ignore', trust: false }); } catch { /* 保留原文 */ }
+      html = html.replace(s.token, () => rendered);
+    }
+    return html;
   }
+
+  const DEFAULT_MODELS = [
+    { id: 'gemini-4-neon-high', label: '深度 · Neon High' },
+    { id: 'gemini-4-carbon-medium', label: '快速 · Carbon Med' },
+    { id: 'gemini-4-neon-xhigh', label: '超深 · Neon XHigh' },
+    { id: 'gemini-4-hydrogen-high', label: '均衡 · Hydrogen High' },
+    { id: 'claude-opus-5-5-high', label: 'Claude Opus 5.5' },
+    { id: 'claude-sonnet-5-5-high', label: 'Claude Sonnet 5.5' },
+  ];
 
   // ---------- 状态 ----------
   const S = {
@@ -645,6 +776,7 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
     db: null,
     qas: [],
     pending: null,
+    model: DEFAULT_MODELS[0].id,
     page: '', // 现在打开的是哪一页：'' 是开头那一页，否则是某条备注
     draft: null, // 刚选中、还没问出去的备注 { t, anchor }
     active: null, // 侧栏里点开的那张备注卡片
@@ -850,7 +982,7 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
     return '';
   }
 
-  // ---------- 解析 Claude 的输出：一行一个 JSON ----------
+  // ---------- 解析 AI 的输出：一行一个 JSON ----------
   // objs 是已经写完的对象；tail 是最后一个还没写完的对象从哪开始（没有就是 -1）
   function scan(text) {
     const objs = [];
@@ -990,7 +1122,7 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
   const tagAttr = (t) => (colorOf(t) ? ' data-tag="' + colorOf(t) + '"' : '');
   const cpickHTML = (t, cls) => '<button type="button" class="' + cls + '" data-cpick="' + esc(t) + '"' + tagAttr(t) + ' title="给这一页标颜色" aria-label="给这一页标颜色">' + (cls === 'cpick' ? '颜色' : '') + '</button>';
 
-  // ---------- 给 Claude 的材料 ----------
+  // ---------- 给 AI 的材料 ----------
   function qaGist(qa) {
     const views = arr(qa.blocks).filter((b) => b.t === 'view').map((b) => (b.title ? '「' + b.title + '」' : KINDS[b.kind] || '') + (b.alt ? '：' + b.alt : ''));
     return '问：' + qa.q + '\n答：' + answerText(qa).slice(0, 400) + (views.length ? '\n配的图：' + views.join('、') : '');
@@ -1076,7 +1208,7 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
   // ---------- 问 ----------
   function ready() {
     if (S.sample === undefined) { toast('正在连接本机服务，稍等一下。'); return false; }
-    if (!S.sample) { toast('现在用不了网页里的 Claude。在终端里对 Claude Code 说「打开学习页」，从它打开的页面来问。'); return false; }
+    if (!S.sample) { toast('现在用不了网页里的 Antigravity。在终端运行 node serve.mjs 或点 Vibe Learning 图标打开页面后再问。'); return false; }
     if (S.pending) { toast('上一个问题还在回答，等它答完。'); return false; }
     return true;
   }
@@ -1157,7 +1289,7 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
   const ICON_RETELL = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4.5h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-7.5L7 21v-3.5H5a2 2 0 0 1-2-2v-9a2 2 0 0 1 2-2z"/><path d="M14.9 11.3a2.9 2.9 0 1 1-1-2.4M14.3 7.1l-.4 1.8 1.8.4"/></svg>';
   const iconKeep = (on) => '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3.5h10a1 1 0 0 1 1 1V20.5l-6-4-6 4V4.5a1 1 0 0 1 1-1z"/><path class="k-plus" d="' + (on ? 'M9 10.2l2.2 2.2 4-4.2' : 'M12 7v6.5M8.75 10.25h6.5') + '"/></svg>';
   // 给一步步的图记上是哪个回答的第几块：页面重画后还翻在那一页。
-  // class 后面跟什么都认（layer、says……）：以前只认 layer，话画在图里的一步步的图一重画（比如点「问 Claude」）就跳回第一页
+  // class 后面跟什么都认（layer、says……）：以前只认 layer，话画在图里的一步步的图一重画（比如点「追问」）就跳回第一页
   const keySteps = (h, key) => h.replace(/<div class="st(?: [^"]*)?">/, (m) => m.slice(0, -1) + ' data-key="' + esc(key) + '">');
   const keyedBlockHTML = (b, key) => (b && b.t === 'view' && b.kind === 'steps' ? keySteps(blockHTML(b, key), key) : blockHTML(b, key));
   function qaHTML(qa) {
@@ -1721,7 +1853,7 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
     $('ask-input').disabled = off;
     // 这里只放状态（连接中、连不上、正在回答），不放操作说明
     $('ask-status').textContent = S.sample === undefined ? '正在连接本机服务…'
-      : off ? '没连上本机服务，只能看，不能问。在终端里对 Claude Code 说「打开学习页」。'
+      : off ? '没连上本机服务，只能看，不能问。请点一下 Vibe Learning 图标，或在 Antigravity 里说「打开 Vibe Learning」。'
       : busy ? '回答中 · ' + statusText()
       : '';
     $('ask-status').hidden = !$('ask-status').textContent;
@@ -1784,6 +1916,7 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
       const b = Math.min(end, pos + len) - pos;
       pos += len;
       if (b <= a || !n.data.slice(a, b).trim()) continue;
+      if (n.parentElement && n.parentElement.closest('.katex-mathml')) continue;
       let t = n;
       if (a > 0) t = t.splitText(a);
       if (b - a < t.data.length) t.splitText(b - a);
@@ -1826,7 +1959,7 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
   }
   function showBar(info, rect) {
     SB = info;
-    bar.innerHTML = (info.in === 'q' ? '' : '<button type="button" data-sb="note">问 Claude</button>') + (info.mark != null ? '<button type="button" data-sb="unmark">取消标记</button>' : '<button type="button" data-sb="mark">标记</button>');
+    bar.innerHTML = (info.in === 'q' ? '' : '<button type="button" data-sb="note">追问</button>') + (info.mark != null ? '<button type="button" data-sb="unmark">取消标记</button>' : '<button type="button" data-sb="mark">标记</button>');
     bar.hidden = false;
     const w = bar.offsetWidth;
     const h = bar.offsetHeight;
@@ -1841,7 +1974,7 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
     if (info) showBar(info, info.rect);
     else hideBar();
   }
-  // 选中一段问 Claude：侧栏出一张新备注卡片，在卡片里问
+  // 选中一段追问：侧栏出一张新备注卡片，在卡片里问
   // 选中的范围去掉两头的空白
   function trimRange(full, start, end) {
     let a = Math.min(start, end);
@@ -2166,6 +2299,32 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
   $('ask-input').addEventListener('input', autosize);
   $('btn-stop').addEventListener('click', () => { if (S.pending) S.pending.ctl.abort(); });
   $('btn-map').addEventListener('click', openMap);
+  function renderModels(cfg) {
+    const sel = $('model-pick');
+    if (!sel) return;
+    const presets = arr(cfg && cfg.presets).length ? cfg.presets : DEFAULT_MODELS;
+    const seen = new Set(presets.map((m) => m.id));
+    const extras = arr(cfg && cfg.models).filter((m) => m && m.id && !seen.has(m.id));
+    const active = str(cfg && cfg.model) ? cfg.model : S.model;
+    let html = presets.map((m) => '<option value="' + esc(m.id) + '">' + esc(m.label || m.id) + '</option>').join('');
+    if (extras.length) html += '<optgroup label="账号其他模型">' + extras.map((m) => '<option value="' + esc(m.id) + '">' + esc(m.label || m.id) + '</option>').join('') + '</optgroup>';
+    if (active && !seen.has(active) && !extras.some((m) => m.id === active)) html = '<option value="' + esc(active) + '">' + esc(active) + '</option>' + html;
+    sel.innerHTML = html;
+    S.model = active || presets[0].id;
+    sel.value = S.model;
+  }
+  renderModels({ model: S.model, presets: DEFAULT_MODELS, models: [] });
+  $('model-pick').addEventListener('change', async (e) => {
+    const m = e.target.value;
+    S.model = m;
+    const label = e.target.selectedOptions[0] ? e.target.selectedOptions[0].textContent : m;
+    if (S.sample) {
+      try {
+        await fetch('/api/config', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ model: m }) });
+      } catch { /* 下次提问也会带上当前选中的模型 */ }
+    }
+    toast('已切换模型：' + label);
+  });
   // 返回：开着地图就先关上地图；不然退回上一步
   $('btn-back').addEventListener('click', goBack);
   $('map-close').addEventListener('click', closeMap);
@@ -2192,6 +2351,7 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
     S.db = svc ? svc.db : null;
     S.files = svc ? svc.files : null;
     if (svc) {
+      fetch('/api/config', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).then((cfg) => { if (cfg) renderModels(cfg); }, () => {});
       let first = true;
       svc.db.collection('qa').orderBy('at').onSnapshot((s) => {
         if (S.pending) return;
@@ -2220,7 +2380,7 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
       if (!r.ok) throw fail('unavailable');
       return r.json();
     }
-    // 每两秒问一次服务哪些文件变了，变了的重新取。Claude Code 改了文件，页面也能看到
+    // 每两秒问一次服务哪些文件变了，变了的重新取。本机文件改了，页面也能看到
     let revs = first.docs;
     let page = first.page;
     let topicRev = first.topic;
@@ -2256,7 +2416,7 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
       collection: (col) => ({ orderBy: (order) => ({ onSnapshot: (cb) => { const s = { key: col, order, cb, sig: null, seq: 0 }; subs.add(s); fire(s); } }) }),
     };
     const files = { read: (name) => call('api/file?name=' + q(name)) };
-    // 问 Claude：服务转给本机的 claude -p，一行一行流回来
+    // 追问：服务转给本机的 Antigravity CLI（agy），一行一行流回来
     async function sample(turns, opts) {
       opts = opts || {};
       const aborted = () => !!(opts.signal && opts.signal.aborted);
@@ -2264,7 +2424,8 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
       let end = null;
       let r;
       try {
-        r = await fetch('api/ask', Object.assign(body('POST', { turns }), { signal: opts.signal }));
+        const payload = S.model ? { turns, model: S.model } : { turns };
+        r = await fetch('api/ask', Object.assign(body('POST', payload), { signal: opts.signal }));
       } catch { throw fail(aborted() ? 'cancelled' : 'service_down', { text }); }
       if (!r.ok || !r.body) throw fail('upstream_error', { text });
       const reader = r.body.getReader();
@@ -2297,12 +2458,16 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
     }
     return { db, sample, files };
   }
-  // Claude Code 重新生成了学习页：手上没事就直接刷新，有没发出去的字就先提醒
-  // 首页上写的那句话带在地址里（?ask=）：项目还是空的，就直接问它
+  // 学习页的代码改过了：手上没事就直接刷新，有没发出去的字就先提醒
+  // 地址片段里的第一个问题只用一次；旧版链接把 ask 放在查询参数里。
   function askFromHome() {
-    const q = new URLSearchParams(location.search).get('ask');
+    const url = new URL(location.href);
+    const fragment = new URLSearchParams(url.hash.slice(1));
+    const q = fragment.get('ask') || url.searchParams.get('ask');
     if (!q) return;
-    try { history.replaceState(history.state, '', location.pathname + location.hash); } catch { /* 本地文件打开时不改地址 */ }
+    if (fragment.has('ask')) { fragment.delete('ask'); url.hash = fragment.toString(); }
+    if (url.searchParams.has('ask')) url.searchParams.delete('ask');
+    try { history.replaceState(history.state, '', url.href); } catch { /* 本地文件打开时不改地址 */ }
     if (!S.qas.length && !S.page && !S.pending) ask(q);
   }
   // 项目本身变了（刚开的项目起好了标题、底稿、可以接着问的问题）：换上新的，不刷新页面

@@ -42,6 +42,7 @@ const fixture = {
   qmarks: [{ start: 1, end: 5, text: '排版检查' }],
   blocks: [
     { t: 'text', md: '一句话回答，带 **加粗** 和 `代码`。' },
+    { t: 'text', md: '正文公式：行内 $E = mc^2$ 与 \\(a_1 + b_1\\)，块级：\n\n$$\\text{BDP} = B \\times \\text{RTT}$$\n\n代码 `$HOME` 和金额 $100、$5 和 $10 不变。' },
     // 自己画的图：带箭头 marker（id 会被改名）、一段混进来的脚本和外部图片（要被去掉）
     { t: 'view', kind: 'draw', title: '自己画的图', alt: '两个框，一个箭头', svg: '<svg viewBox="0 0 720 200" width="720" height="200"><defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0L10 5L0 10z" style="fill:var(--accent)"/></marker></defs><rect x="20" y="60" width="200" height="80" rx="10" style="fill:var(--accent-soft);stroke:var(--accent)"/><text x="120" y="106" text-anchor="middle" font-size="16">你的电脑</text><line x1="220" y1="100" x2="480" y2="100" style="stroke:var(--accent);stroke-width:2" marker-end="url(#arrow)"/><rect x="480" y="60" width="220" height="80" rx="10" style="fill:var(--sheet);stroke:var(--ink-3)"/><text x="590" y="106" text-anchor="middle" font-size="16">claude.ai</text><script>window.__BAD = 1</script><image href="http://example.com/x.png" x="0" y="0" width="10" height="10"/><rect onclick="window.__BAD = 2" x="0" y="0" width="5" height="5"/></svg>' },
     { t: 'view', kind: 'tree', title: '组成', root: { name: '一个很长很长的根节点名字用来测试换行', note: '一句很长的说明文字，看看会不会把框撑破，再长一点再长一点', children: [{ name: '子一', note: '说明', mark: true }, { name: '子二', children: [{ name: '孙一' }, { name: '孙二' }] }] } },
@@ -124,7 +125,24 @@ const runner = `<script>
     layout(where);
     const box = document.getElementById('stream-scroll');
     if (box.scrollWidth > box.clientWidth + 2) out.push({ where: '学习流', kind: '横向溢出', detail: '内容宽 ' + box.scrollWidth + '，可见宽 ' + box.clientWidth });
-    if (where === '学习流') for (const k of ${JSON.stringify(KINDS)}) if (!document.querySelector('#stream .v-' + k)) out.push({ where, kind: '图没画出来', detail: k });
+    if (where === '学习流') {
+      for (const k of ${JSON.stringify(KINDS)}) if (!document.querySelector('#stream .v-' + k)) out.push({ where, kind: '图没画出来', detail: k });
+      // 正文 KaTeX 公式渲染检查：行内和块级公式都应渲染出 .katex，且代码块与货币金额不能误渲染
+      const texts = [...document.querySelectorAll('#main .qa[data-qa="zz-check"] .a .a-text')];
+      const mathBlock = texts[1];
+      if (!mathBlock || mathBlock.querySelectorAll('.katex').length < 3 || !mathBlock.querySelector('.katex-display')) {
+        out.push({ where, kind: '正文数学公式没渲染出来', detail: mathBlock ? 'katex=' + mathBlock.querySelectorAll('.katex').length : '缺少测试块' });
+      }
+      if (mathBlock) {
+        const codeEl = mathBlock.querySelector('code');
+        if (!codeEl || codeEl.textContent !== '$HOME' || codeEl.querySelector('.katex')) out.push({ where, kind: '行内代码里的 $ 被误当成了公式', detail: codeEl ? codeEl.textContent : '' });
+        if (!mathBlock.textContent.includes('$100') || !mathBlock.textContent.includes('$5 和 $10')) out.push({ where, kind: '普通金额被误当成了公式', detail: mathBlock.textContent.slice(-40) });
+      }
+      const mp = document.getElementById('model-pick');
+      if (!mp || mp.options.length < 2) out.push({ where, kind: '顶栏模型切换器没渲染出来', detail: '' });
+      const top = document.querySelector('.top');
+      if (top && top.scrollWidth > top.clientWidth + 2) out.push({ where, kind: '顶栏横向溢出', detail: top.scrollWidth + ' > ' + top.clientWidth });
+    }
     for (const fig of document.querySelectorAll('#stream .view-fig')) {
       if (fig.scrollWidth > fig.clientWidth + 2) out.push({ where: '学习流', kind: '图比回答区宽', detail: name(fig) + '「' + text(fig) + '」' });
       for (const el of fig.querySelectorAll('*')) {
@@ -227,7 +245,7 @@ const runner = `<script>
         if (k) st.querySelector('[data-stmove="1"]').click();
         if (said() !== want[k]) out.push({ where: '边讲边画', kind: '第 ' + (k + 1) + ' 页的话不对', detail: '应该' + want[k] + '，实际' + said() });
       }
-      // 停在第 2 页，侧栏卡片里的那张也翻到第 2 页：看重画（标记、点「问 Claude」）后还在不在
+      // 停在第 2 页，侧栏卡片里的那张也翻到第 2 页：看重画（标记、点「追问」）后还在不在
       st.querySelector('[data-stgo="1"]').click();
       const cst = cardSays();
       if (!cst) out.push({ where: '边讲边画', kind: '侧栏卡片里的一步步的图没画出来', detail: '' });
@@ -306,7 +324,7 @@ const runner = `<script>
       const n = sample().querySelectorAll('mark.hl').length;
       bar.querySelector('[data-sb="mark"]').click();
       if (sample().querySelectorAll('mark.hl').length <= n) out.push({ where: '选中', kind: '点「标记」没标上', detail: '' });
-      // 在图里选中一段，问 Claude：侧栏出一张新卡片，带输入框
+      // 在图里选中一段，追问：侧栏出一张新卡片，带输入框
       const el = sample().querySelector('.v-cause .ca-n');
       select(el.firstChild, 0, el.firstChild, el.firstChild.data.length);
     },
@@ -318,9 +336,9 @@ const runner = `<script>
       const bar = document.getElementById('selbar');
       if (bar.hidden) { out.push({ where: '选中', kind: '在图里选中文字后没出工具条', detail: '' }); return; }
       bar.querySelector('[data-sb="note"]').click();
-      saysKept('点「问 Claude」以后');
+      saysKept('点「追问」以后');
       const card = document.querySelector('#rail .card.on');
-      if (!card || !card.querySelector('.card-input') || document.activeElement !== card.querySelector('.card-input')) out.push({ where: '选中', kind: '点「问 Claude」后侧栏没出新备注、或输入框没聚焦', detail: '' });
+      if (!card || !card.querySelector('.card-input') || document.activeElement !== card.querySelector('.card-input')) out.push({ where: '选中', kind: '点「追问」后侧栏没出新备注、或输入框没聚焦', detail: '' });
       if (cardsOverlap()) out.push({ where: '选中', kind: '新备注和别的卡片叠在一起', detail: '' });
       // 单击侧栏的卡片：展开成整页
       const c1 = document.querySelector('#rail .card[data-t="zz-t1"]');
@@ -449,7 +467,7 @@ const runner = `<script>
     () => {
       const bar = document.getElementById('selbar');
       if (bar.hidden) { out.push({ where: '标记', kind: '在问题里选中文字后没出工具条', detail: '' }); return; }
-      if (bar.querySelector('[data-sb="note"]')) out.push({ where: '标记', kind: '问题里的工具条不该有「问 Claude」', detail: '' });
+      if (bar.querySelector('[data-sb="note"]')) out.push({ where: '标记', kind: '问题里的工具条不该有「追问」', detail: '' });
       const n = question().querySelectorAll('mark.hl').length;
       bar.querySelector('[data-sb="mark"]').click();
       if (question().querySelectorAll('mark.hl').length <= n) out.push({ where: '标记', kind: '在问题里点「标记」没标上', detail: '' });
@@ -689,7 +707,7 @@ const runner = `<script>
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'vl-check-'));
 const file = path.join(tmp, 'index.html');
-fs.writeFileSync(file, pageHtml.replace('<div class="app"', probe + '\n<div class="app"').replace(/<\/html>\s*$/, runner + '\n</html>\n'));
+fs.writeFileSync(file, pageHtml.replace('<div class="app"', () => probe + '\n<div class="app"').replace(/<\/html>\s*$/, () => runner + '\n</html>\n'));
 
 let total = 0;
 for (const [label, size] of [['宽屏', '1500,900'], ['中等窗口', '1143,1000'], ['大屏', '2048,1100'], ['手机', '390,844']]) {
