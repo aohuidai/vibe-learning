@@ -775,7 +775,7 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
     sample: undefined, // undefined：连接中；null：用不了
     db: null,
     qas: [],
-    pending: null,
+    pendings: new Map(),
     model: DEFAULT_MODELS[0].id,
     page: '', // 现在打开的是哪一页：'' 是开头那一页，否则是某条备注
     draft: null, // 刚选中、还没问出去的备注 { t, anchor }
@@ -1061,18 +1061,24 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
   const qaById = (id) => S.qas.find((q) => q.id === id) || null;
   // 回答的字：文字块，加上一步步的图每页的说明（讲的东西多半在那里）
   const answerText = (qa) => arr(qa.blocks).map((b) => (b.t === 'text' ? b.md : b.t === 'view' && b.kind === 'steps' ? arr(b.steps).map((x) => x && (x.md || x.say)).filter(str).join(' ') : '')).filter(str).join(' ');
+  const MAX_CONCURRENT = 4;
+  const pendingOf = (t) => S.pendings.get(t || '') || null;
+  const hasPending = () => S.pendings.size > 0;
+  const pendingEl = (t) => document.querySelector('[data-pending="' + CSS.escape(t) + '"]');
   function anchorOf(t) {
     if (!t) return null;
     if (S.draft && S.draft.t === t && S.draft.anchor) return S.draft.anchor;
     const q = S.qas.find((x) => x.thread === t && x.anchor);
-    return q ? q.anchor : null;
+    return q?.anchor || pendingOf(t)?.anchor || null;
   }
   // 从这个问答的回答里长出来的备注，按在回答里的先后
   function notesOn(qaId) {
     const seen = new Set();
     const out = [];
     for (const q of S.qas) if (q.anchor && q.anchor.qa === qaId && !seen.has(q.thread)) { seen.add(q.thread); out.push({ t: q.thread, anchor: q.anchor }); }
-    if (S.draft && S.draft.anchor && S.draft.anchor.qa === qaId && !seen.has(S.draft.t)) out.push({ t: S.draft.t, anchor: S.draft.anchor });
+    for (const n of [...S.pendings.values(), S.draft]) {
+      if (n?.anchor?.qa === qaId && !seen.has(n.t)) { seen.add(n.t); out.push({ t: n.t, anchor: n.anchor }); }
+    }
     return out.sort((a, b) => a.anchor.start - b.anchor.start);
   }
   // 复述：学习者点了某个回答白框上的图标，开一页，用自己的话讲他理解的模型。这一页第一个问答带着 retell：
@@ -1081,19 +1087,19 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
   function retellOf(t) {
     if (!t || t === RT) return null;
     const q = S.qas.find((x) => x.thread === t && x.retell);
-    if (q) return q.retell;
-    return S.draft && S.draft.t === t && S.draft.retell ? S.draft.retell : null;
+    return q?.retell || pendingOf(t)?.retell || (S.draft?.t === t && S.draft.retell) || null;
   }
   // 所有复述页，最近说过话的在前。还没说第一句的（刚点开的）只在它打开着的时候算
   function retellPages() {
     const last = {};
     for (const q of S.qas) if (q.thread && (last[q.thread] == null || String(q.at) > last[q.thread])) last[q.thread] = String(q.at);
     const ts = [...new Set(S.qas.filter((q) => q.retell && q.thread).map((q) => q.thread))].sort((a, b) => last[b].localeCompare(last[a]));
+    for (const p of S.pendings.values()) if (p.retell && !ts.includes(p.t)) ts.unshift(p.t);
     if (S.draft && S.draft.retell && S.draft.t === S.page && !ts.includes(S.draft.t)) ts.unshift(S.draft.t);
     return ts;
   }
   // 复述过这个回答的页，最近的在前
-  const retellsOf = (qaId) => retellPages().filter((t) => { const r = retellOf(t); return r && r.qa === qaId && pageQAs(t).length; });
+  const retellsOf = (qaId) => retellPages().filter((t) => { const r = retellOf(t); return r && r.qa === qaId && (pageQAs(t).length || pendingOf(t)); });
   // 一页叫什么：开头那一页是项目名；备注页是选中的那段；复述页是复述的那个问题
   function pageLabel(t) {
     if (!t) return TOPIC.title;
@@ -1123,15 +1129,26 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
   const cpickHTML = (t, cls) => '<button type="button" class="' + cls + '" data-cpick="' + esc(t) + '"' + tagAttr(t) + ' title="给这一页标颜色" aria-label="给这一页标颜色">' + (cls === 'cpick' ? '颜色' : '') + '</button>';
 
   // ---------- 给 AI 的材料 ----------
+  function excerptAround(full, anchor, maxLen = 2000) {
+    if (full.length <= maxLen) return full;
+    const range = anchor && locate(full, anchor);
+    if (!range) return full.slice(0, maxLen) + '…';
+    const [a, b] = range;
+    const len = Math.min(maxLen + 500, Math.max(maxLen, b - a));
+    const before = Math.max(0, Math.floor((maxLen - (b - a)) / 2));
+    const start = Math.max(0, Math.min(a - before, full.length - len));
+    const end = start + len;
+    return (start ? '…' : '') + full.slice(start, end) + (end < full.length ? '…' : '');
+  }
   function qaGist(qa) {
     const views = arr(qa.blocks).filter((b) => b.t === 'view').map((b) => (b.title ? '「' + b.title + '」' : KINDS[b.kind] || '') + (b.alt ? '：' + b.alt : ''));
-    return '问：' + qa.q + '\n答：' + answerText(qa).slice(0, 400) + (views.length ? '\n配的图：' + views.join('、') : '');
+    return '问：' + qa.q + '\n答：' + excerptAround(answerText(qa), null, 1600) + (views.length ? '\n配的图：' + views.join('、') : '');
   }
   // 一页是怎么一路长出来的：每一步是在哪条回答里选中了哪一段
   const chainTo = (t) => pathTo(t).map((x) => {
     const an = anchorOf(x);
     const src = an && qaById(an.qa);
-    return an ? '他在「' + (src ? src.q : '') + '」的回答里选中了「' + an.text + '」来问。' + (src ? '\n那条回答是：' + answerText(src).slice(0, 500) : '') : '';
+    return an ? '他在「' + (src ? src.q : '') + '」的回答里选中了「' + an.text + '」来问。' + (src ? '\n那条回答是：' + excerptAround(answerText(src), an) : '') : '';
   }).filter(Boolean);
   // 复述页：他要复述的那个回答（全文和图）、它是怎么来的、同一页里在它前面的问答。原来的回答他这时看不到
   function retellBrief(t) {
@@ -1206,10 +1223,13 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
   }
 
   // ---------- 问 ----------
-  function ready() {
+  let saving = 0; // 所有回答都存好以后，才接收服务端的快照
+  const unsaved = new Set(); // 保存失败的回答在这一页里保留，之后收到快照也不丢
+  function ready(t, card) {
     if (S.sample === undefined) { toast('正在连接本机服务，稍等一下。'); return false; }
     if (!S.sample) { toast('现在用不了网页里的 Antigravity。在终端运行 node serve.mjs 或点 Vibe Learning 图标打开页面后再问。'); return false; }
-    if (S.pending) { toast('上一个问题还在回答，等它答完。'); return false; }
+    if (pendingOf(t)) { toast(card ? '这张卡片还在回答，等它答完。' : '这一页还在回答，等它答完。'); return false; }
+    if (S.pendings.size >= MAX_CONCURRENT) { toast('同时在回答的问题已达到 ' + MAX_CONCURRENT + ' 个，等一个答完再问。'); return false; }
     return true;
   }
   // t：问在哪一页（默认是现在打开的这一页）；card：在侧栏的备注卡片里问
@@ -1217,16 +1237,22 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
     opt = opt || {};
     const t = opt.t != null ? opt.t : S.page;
     question = String(question || '').trim();
-    if (!question || !ready()) return;
+    if (!question || !ready(t, opt.card)) return;
     const draft = S.draft && S.draft.t === t ? S.draft : null;
     const p = { q: question, t, anchor: draft ? draft.anchor : null, retell: draft && !pageQAs(t).length ? draft.retell || null : null, card: !!opt.card, near: !t && !opt.card ? nearLesson() : null, text: '', status: '', started: Date.now(), ctl: new AbortController() };
-    S.pending = p;
-    if (p.card) { delete S.inputs[t]; S.active = t; } else { $('ask-input').value = ''; autosize(); }
+    S.pendings.set(t, p);
+    if (draft) S.draft = null;
+    if (p.card) {
+      const input = document.querySelector('.card-input[data-t="' + CSS.escape(t) + '"]');
+      if (input) input.value = '';
+      S.active = t;
+    } else { $('ask-input').value = ''; autosize(); }
+    delete S.inputs[t];
     renderStream(!p.card && !p.near);
     // 课程里在某一块旁边问的：回答接在那一块后面，滚过去看它
-    if (p.near) { const el = $('pending'); if (el) el.closest('.qa').scrollIntoView({ block: 'start' }); }
+    if (p.near) { const el = pendingEl(t); if (el) el.closest('.qa').scrollIntoView({ block: 'start' }); }
     renderComposer();
-    const tick = setInterval(renderPendingStatus, 1000);
+    const tick = setInterval(() => renderPendingStatus(p), 1000);
     try {
       const r = await S.sample([{ role: 'user', content: buildPrompt(question, t, p.card, p.near) }], {
         signal: p.ctl.signal,
@@ -1234,11 +1260,11 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
           p.text = text;
           p.status = ''; // 查完资料开始写了
           // 每来一小段就重画，一帧最多画一次
-          if (!p.frame) p.frame = requestAnimationFrame(() => { p.frame = 0; if (S.pending === p) renderPending(); });
+          if (!p.frame) p.frame = requestAnimationFrame(() => { p.frame = 0; if (pendingOf(t) === p) renderPending(p); });
         },
         onStatus: (st, reset) => {
           p.status = st;
-          if (reset) { p.text = ''; renderPending(); } else renderPendingStatus();
+          if (reset) { p.text = ''; renderPending(p); } else renderPendingStatus(p);
         },
       });
       const objs = parseObjects(r.text);
@@ -1248,26 +1274,41 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
       const blocks = toBlocks(parseObjects((e && e.text) || p.text), '');
       if (blocks.length && code !== 'cancelled') await settle(p, blocks, true);
       else {
-        S.pending = null;
-        if (p.card) S.inputs[t] = question;
-        else if (!$('ask-input').value) { $('ask-input').value = question; autosize(); }
+        finishPending(p);
+        if (!pageQAs(t).length && (p.anchor || p.retell) && !S.draft) {
+          S.draft = { t, anchor: p.anchor || undefined, retell: p.retell || undefined };
+        }
+        if (t !== S.page) {
+          S.inputs[t] = question;
+          const input = document.querySelector('.card-input[data-t="' + CSS.escape(t) + '"]');
+          if (input) input.value = question;
+        } else if (!$('ask-input').value) { $('ask-input').value = question; autosize(); }
         renderStream();
       }
       if (code !== 'cancelled') toast(ERR[code] || ERR.upstream_error);
     } finally {
       clearInterval(tick);
-      if (S.pending === p) S.pending = null;
+      if (!hasPending() && !saving) S.db?.refresh?.();
       renderComposer();
     }
   }
+  function finishPending(p, qa) {
+    S.pendings.delete(p.t);
+    const prefix = 'pending:' + p.t + ':';
+    for (const k of Object.keys(S.stepAt)) {
+      if (!k.startsWith(prefix)) continue;
+      if (qa) S.stepAt[qa.id + ':' + k.slice(prefix.length)] = S.stepAt[k];
+      delete S.stepAt[k];
+    }
+  }
   async function settle(p, blocks, interrupted) {
-    S.pending = null;
     const qa = { id: newId(), at: now(), q: p.q, thread: p.t || undefined, near: p.near || undefined, anchor: p.anchor || undefined, retell: p.retell || undefined, blocks, interrupted: interrupted || undefined };
-    for (const k of Object.keys(S.stepAt)) if (k.startsWith('pending:')) { S.stepAt[qa.id + ':' + k.slice(8)] = S.stepAt[k]; delete S.stepAt[k]; }
+    finishPending(p, qa);
     S.qas.push(qa);
-    if (S.draft && S.draft.t === p.t) S.draft = null;
     renderStream();
-    await saveQA(qa);
+    renderComposer();
+    saving++;
+    try { if (!await saveQA(qa)) unsaved.add(qa.id); } finally { saving--; }
   }
 
   // ---------- 存储（本机服务，见 serve.mjs） ----------
@@ -1314,8 +1355,8 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
   // 一页的问答。课程的开头那一页：这一集的标题，然后笔记一块一块排下来，分三段；
   // 学习者在某一块旁边问的（near），接在那一块后面；正在回答的也放在那里
   function streamHTML(t, qs) {
-    const p = S.pending && S.pending.t === t ? S.pending : null;
-    const pend = () => '<article class="qa' + (p.near ? ' asked' : '') + '"><div class="q">' + esc(p.q) + '</div><div class="a" id="pending">' + pendingInner() + '</div></article>';
+    const p = pendingOf(t);
+    const pend = () => '<article class="qa' + (p.near ? ' asked' : '') + '"><div class="q">' + esc(p.q) + '</div><div class="a" data-pending="' + esc(t) + '">' + pendingInner(p) + '</div></article>';
     const lessons = !t && COURSE() ? qs.filter(isLesson) : [];
     if (!lessons.length) return qs.map(qaHTML).join('') + (p ? pend() : '');
     const ids = new Set(lessons.map((q) => q.id));
@@ -1400,18 +1441,18 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
       '<button type="button" class="linkish" data-back="' + esc(t) + '">回到原文</button>' + (headOf(t) ? ' · ' + cpickHTML(t, 'cpick') + delHTML(t, ' · ') : '') + '</p></section>';
   }
   // 删掉一条备注的按钮。正在回答的那条不给删
-  const delHTML = (t, sep) => (S.pending && notePages(t).includes(S.pending.t) ? '' : (sep || '') + '<button type="button" class="cdel' + (delArm === t ? ' arm' : '') + '" data-del="' + esc(t) + '">' + delLabel(t) + '</button>');
+  const delHTML = (t, sep) => (notePages(t).some((x) => S.pendings.has(x)) ? '' : (sep || '') + '<button type="button" class="cdel' + (delArm === t ? ' arm' : '') + '" data-del="' + esc(t) + '">' + delLabel(t) + '</button>');
   // 侧栏的一张备注卡片：引用的那段、这条备注里的问答、追问框
   function cardHTML(n) {
     const qs = pageQAs(n.t);
-    const pend = S.pending && S.pending.t === n.t;
+    const pend = pendingOf(n.t);
     const draft = S.draft && S.draft.t === n.t;
     const count = qs.length + (pend ? 1 : 0);
     // 卡片里的一步步的图也记着翻到哪一页，和整页里同一个回答用同一个记号
     let body = qs.map((q) => '<div class="cq">' + esc(q.q) + '</div><div class="ca">' + arr(q.blocks).map((b, i) => keyedBlockHTML(b, q.id + ':' + i)).join('') + '</div>').join('');
-    if (pend) body += '<div class="cq">' + esc(S.pending.q) + '</div><div class="ca" id="pending">' + pendingInner() + '</div>';
+    if (pend) body += '<div class="cq">' + esc(pend.q) + '</div><div class="ca" data-pending="' + esc(n.t) + '">' + pendingInner(pend) + '</div>';
     const btns = (count > 1 ? '<span>' + count + ' 条问答</span>' : '<span></span>') +
-      (draft && !pend ? '<button type="button" class="linkish" data-cancel>取消</button>' : qs.length ? '<span class="card-acts">' + cpickHTML(n.t, 'cpick') + delHTML(n.t) + '</span>' : '');
+      (pend ? '<button type="button" class="btn sm card-stop" data-stop-t="' + esc(n.t) + '">停止</button>' : draft ? '<button type="button" class="linkish" data-cancel>取消</button>' : qs.length ? '<span class="card-acts">' + cpickHTML(n.t, 'cpick') + delHTML(n.t) + '</span>' : '');
     return '<div class="card' + (S.active === n.t ? ' on' : '') + '" data-t="' + esc(n.t) + '" data-qa="' + esc(n.anchor.qa) + '"' + tagAttr(n.t) + (qs.length ? ' title="点一下展开成整页"' : '') + '>' +
       '<div class="card-quote">' + esc(n.anchor.text) + '</div>' +
       (body ? '<div class="card-body">' + body + '</div>' : '') +
@@ -1419,20 +1460,19 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
       '<div class="card-btns">' + btns + '</div></div></div>';
   }
   // 正在回答：写完的块照常画，最后一块边收边画；文字后面跟一个闪烁的光标
-  function pendingInner() {
-    const { objs, tail } = scan(S.pending.text);
-    // 一步步的图边写边翻：记在 pending:第几块 上，写完换成回答的 id（settle）
+  function pendingInner(p) {
+    const prefix = 'pending:' + p.t + ':';
+    const { objs, tail } = scan(p.text);
+    // 一步步的图边写边翻：按页和块分别记，写完换成回答的 id（settle）
     const done = toBlocks(objs, '');
-    let h = done.map((b, i) => (b.t === 'view' && b.kind === 'steps' ? keySteps(blockHTML(b), 'pending:' + i) : blockHTML(b))).join('');
-    const o = tail >= 0 ? repair(S.pending.text.slice(tail)) : null;
+    let h = done.map((b, i) => keyedBlockHTML(b, prefix + i)).join('');
+    const o = tail >= 0 ? repair(p.text.slice(tail)) : null;
     if (o && o.t === 'text' && str(o.md)) h += '<div class="md a-text typing">' + md(o.md) + '</div>';
-    else if (o && o.t === 'view' && RENDER[o.kind]) h += o.kind === 'steps' ? keySteps(viewHTML(o, true), 'pending:' + done.length) : viewHTML(o, true);
-    S.pending.phase = o && o.t === 'view' ? '在画图' : '';
-    return h + '<div class="status" id="pending-status">' + esc(statusText()) + '</div>';
+    else if (o && o.t === 'view' && RENDER[o.kind]) h += o.kind === 'steps' ? keySteps(viewHTML(o, true), prefix + done.length) : viewHTML(o, true);
+    p.phase = o && o.t === 'view' ? '在画图' : '';
+    return h + '<div class="status">' + esc(statusText(p)) + '</div>';
   }
-  function statusText() {
-    const p = S.pending;
-    if (!p) return '';
+  function statusText(p) {
     return (p.status || p.phase || (p.text ? '在写' : '在想')) + ' · ' + Math.round((Date.now() - p.started) / 1000) + ' 秒';
   }
   function renderStream(scroll) {
@@ -1440,7 +1480,11 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
     const box = $('stream-scroll');
     const top = box.scrollTop;
     const atBottom = box.scrollHeight - top - box.clientHeight < 80;
-    const focused = document.activeElement && document.activeElement.classList.contains('card-input') ? document.activeElement.dataset.t : null;
+    // 底部输入框在 stream 外面；卡片输入框会重建，连同选区一起还原
+    const input = document.activeElement;
+    const focused = input?.matches('.card-input[data-t]') ? input.dataset.t : null;
+    const selection = focused && [input.selectionStart, input.selectionEnd, input.selectionDirection];
+    if (focused) S.inputs[focused] = input.value;
     const qs = pageQAs(t);
     let main = t === RT ? retellsHTML() : (t ? headHTML(t) : '') + streamHTML(t, qs);
     if (!main) main = emptyHTML();
@@ -1465,7 +1509,10 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
     applySteps($('stream'));
     for (const qa of qs) { applyMarks(qa); applyAnchors(qa); }
     document.querySelectorAll('.card-input').forEach((el) => { if (el.value) fit(el, 120); });
-    if (focused) { const el = document.querySelector('.card-input[data-t="' + CSS.escape(focused) + '"]'); if (el) el.focus({ preventScroll: true }); }
+    if (focused) {
+      const el = document.querySelector('.card-input[data-t="' + CSS.escape(focused) + '"]');
+      if (el) { el.focus({ preventScroll: true }); el.setSelectionRange(...selection); }
+    }
     ro.disconnect();
     ro.observe($('main'));
     document.querySelectorAll('#rail .card').forEach((c) => ro.observe(c));
@@ -1475,21 +1522,25 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
     renderCrumbs();
     markPart();
   }
-  function renderPending() {
-    const el = $('pending');
-    if (!S.pending) { renderStream(); return; }
+  function renderPending(p) {
+    const el = pendingEl(p.t);
     if (!el) { renderComposer(); return; } // 正在回答的那一页没打开着
     const box = $('stream-scroll');
     const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
-    el.innerHTML = pendingInner();
+    el.innerHTML = pendingInner(p);
     fixDrawings(el);
     applySteps(el);
-    if (!el.closest('.card') && atBottom) box.scrollTop = box.scrollHeight;
+    if (el.closest('#rail')) layoutRail();
+    else if (atBottom) box.scrollTop = box.scrollHeight;
     renderComposer();
   }
-  function renderPendingStatus() {
-    const el = $('pending-status');
-    if (el) el.textContent = statusText();
+  function renderPendingStatus(p) {
+    if (pendingOf(p.t) !== p) return;
+    const el = pendingEl(p.t)?.querySelector(':scope > .status');
+    if (el) {
+      el.textContent = statusText(p);
+      if (el.closest('#rail')) layoutRail();
+    }
     renderComposer();
   }
 
@@ -1529,7 +1580,7 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
   // 刚点开、还没说第一句的复述页不在这里扔：它就是正打开着的这一页
   function dropDraft() {
     const d = S.draft;
-    if (!d || d.retell || (S.inputs[d.t] || '').trim() || (S.pending && S.pending.t === d.t)) return false;
+    if (!d || d.retell || (S.inputs[d.t] || '').trim()) return false;
     S.draft = null;
     if (S.active === d.t) S.active = null;
     renderStream();
@@ -1568,7 +1619,7 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
   async function deleteNote(t) {
     disarmDelete();
     const ts = notePages(t);
-    if (S.pending && ts.includes(S.pending.t)) { toast('这条备注里还在回答，等它答完再删。'); return; }
+    if (ts.some((x) => S.pendings.has(x))) { toast('这条备注里还在回答，等它答完再删。'); return; }
     // 每条备注的第一个问答（带 anchor 的那个）最后删，深的先删：中途删不下去，备注还挂在原处，能再删一次
     const gone = S.qas.filter((q) => ts.includes(pageOf(q))).sort((a, b) => (a.anchor ? 1 : 0) - (b.anchor ? 1 : 0) || ts.indexOf(pageOf(b)) - ts.indexOf(pageOf(a)));
     // 正看着的就是这一页：先退回它出自的那一页（之前到过就退回那一步）
@@ -1660,9 +1711,15 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
   function renderBack() { $('btn-back').title = backTarget().title; }
   // retell：进的是一页还没说第一句的复述，它复述的是哪个回答
   function enter(t, retell) {
+    if ((t || '') !== S.page) {
+      S.inputs[S.page] = $('ask-input').value;
+      $('ask-input').value = S.inputs[t || ''] || '';
+      delete S.inputs[t || ''];
+      autosize();
+    }
     S.page = t || '';
-    if (S.draft && S.draft.t !== S.page && !(S.pending && S.pending.t === S.draft.t)) S.draft = null;
-    if (retell && !pageQAs(S.page).length) S.draft = { t: S.page, retell: { qa: retell } };
+    if (S.draft && S.draft.t !== S.page && !S.inputs[S.draft.t]?.trim()) S.draft = null;
+    if (retell && !pendingOf(S.page) && !pageQAs(S.page).length) S.draft = { t: S.page, retell: { qa: retell } };
     S.active = null;
   }
   // opt.qa：滚到这个问答（再给 opt.mark、opt.in 就滚到它里面那处标记；给 opt.fig 就滚到它的第几块那张图）；opt.note：滚到这条备注引用的那段，并点开它
@@ -1693,6 +1750,7 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
     show(opt);
   }
   function show(opt) {
+    renderComposer();
     if (opt.note) S.active = opt.note;
     renderStream();
     // 从备注页点顶栏的「预习」「学」「复习」：回到开头那一页，再滚到那一段
@@ -1845,16 +1903,17 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
   }
 
   function renderComposer() {
-    const busy = !!S.pending;
+    const pageBusy = !!pendingOf(S.page);
     const off = !S.sample;
-    $('btn-send').disabled = busy || off;
-    $('btn-send').hidden = busy;
-    $('btn-stop').hidden = !busy;
+    $('btn-send').disabled = pageBusy || off;
+    $('btn-send').hidden = pageBusy;
+    $('btn-stop').hidden = !pageBusy;
     $('ask-input').disabled = off;
     // 这里只放状态（连接中、连不上、正在回答），不放操作说明
     $('ask-status').textContent = S.sample === undefined ? '正在连接本机服务…'
       : off ? '没连上本机服务，只能看，不能问。请点一下 Vibe Learning 图标，或在 Antigravity 里说「打开 Vibe Learning」。'
-      : busy ? '回答中 · ' + statusText()
+      : pageBusy ? '回答中 · ' + statusText(pendingOf(S.page))
+      : hasPending() ? '后台有 ' + S.pendings.size + ' 条分支正在回答…'
       : '';
     $('ask-status').hidden = !$('ask-status').textContent;
   }
@@ -1986,7 +2045,7 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
   function startNote(info) {
     const [a, b] = trimRange(info.full, info.start, info.end);
     if (b <= a) return;
-    if (S.draft && S.pending && S.pending.t === S.draft.t) { toast('上一个问题还在回答，等它答完。'); return; }
+    if (S.draft?.anchor && !dropDraft()) { toast('先发出或取消正在写的备注。'); return; }
     S.draft = { t: newId(), anchor: { qa: info.qa.id, start: a, end: b, text: info.full.slice(a, b) } };
     S.active = S.draft.t;
     renderStream();
@@ -2257,6 +2316,8 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
     if (f) { openFile(f.dataset.file); return; }
     const back = x.closest('[data-back]');
     if (back) { navigate(parentOf(back.dataset.back), { note: back.dataset.back }); return; }
+    const stop = x.closest('[data-stop-t]');
+    if (stop) { pendingOf(stop.dataset.stopT)?.ctl.abort(); return; }
     if (x.closest('[data-cancel]')) { delete S.inputs[S.draft && S.draft.t]; dropDraft(); return; }
     const card = x.closest('#rail .card');
     if (card) {
@@ -2297,7 +2358,7 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); ask($('ask-input').value); }
   });
   $('ask-input').addEventListener('input', autosize);
-  $('btn-stop').addEventListener('click', () => { if (S.pending) S.pending.ctl.abort(); });
+  $('btn-stop').addEventListener('click', () => pendingOf(S.page)?.ctl.abort());
   $('btn-map').addEventListener('click', openMap);
   function renderModels(cfg) {
     const sel = $('model-pick');
@@ -2347,15 +2408,18 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
   renderComposer();
 
   connectLocal().then((svc) => {
-    S.sample = svc ? svc.sample : null;
-    S.db = svc ? svc.db : null;
+    const fixture = location.protocol === 'file:' && typeof window.__VL_DATA?.sample === 'function' ? window.__VL_DATA : null;
+    S.sample = svc?.sample || fixture?.sample || null;
+    S.db = svc?.db || fixture?.db || null;
     S.files = svc ? svc.files : null;
     if (svc) {
       fetch('/api/config', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).then((cfg) => { if (cfg) renderModels(cfg); }, () => {});
       let first = true;
       svc.db.collection('qa').orderBy('at').onSnapshot((s) => {
-        if (S.pending) return;
-        S.qas = s.docs.map((d) => d.data()).filter((q) => q && q.id);
+        if (hasPending() || saving) return;
+        const qas = s.docs.map((d) => d.data()).filter((q) => q && q.id);
+        for (const q of qas) unsaved.delete(q.id);
+        S.qas = qas.concat(S.qas.filter((q) => unsaved.has(q.id)));
         if (S.draft && S.draft.retell && pageQAs(S.draft.t).length) S.draft = null;
         if (first) { first = false; show({ qa: hashParam('q') || undefined, fig: hashParam('i') || undefined }); askFromHome(); } else renderStream();
       });
@@ -2409,6 +2473,7 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
     setInterval(() => { if (document.visibilityState !== 'hidden') poll(); }, 2000);
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') poll(); });
     const db = {
+      refresh: () => { for (const s of subs) fire(s); },
       doc: (key) => ({
         set: (data) => call('api/doc?path=' + q(key), body('PUT', data)).then((x) => { poll(); return x; }),
         delete: () => call('api/doc?path=' + q(key), { method: 'DELETE' }).then((x) => { poll(); return x; }),
@@ -2468,7 +2533,7 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
     if (fragment.has('ask')) { fragment.delete('ask'); url.hash = fragment.toString(); }
     if (url.searchParams.has('ask')) url.searchParams.delete('ask');
     try { history.replaceState(history.state, '', url.href); } catch { /* 本地文件打开时不改地址 */ }
-    if (!S.qas.length && !S.page && !S.pending) ask(q);
+    if (!S.qas.length && !S.page && !hasPending()) ask(q);
   }
   // 项目本身变了（刚开的项目起好了标题、底稿、可以接着问的问题）：换上新的，不刷新页面
   async function topicChanged() {
@@ -2478,12 +2543,12 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
       if (!j || !j.topic) return;
       TOPIC = j.topic;
       document.title = TOPIC.title || document.title;
-      if (S.pending) renderCrumbs(); else renderStream();
+      if (hasPending()) renderCrumbs(); else renderStream();
     } catch { /* 下一轮再说 */ }
   }
   function pageChanged() {
-    const typing = $('ask-input').value.trim();
-    if (!S.pending && !typing) location.reload();
+    const typing = $('ask-input').value.trim() || Object.values(S.inputs).some((v) => v.trim());
+    if (!hasPending() && !saving && !typing) location.reload();
     else toast('学习页更新了。手上的事做完后刷新页面，就能看到新版本。');
   }
 })();

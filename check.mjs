@@ -84,12 +84,22 @@ const retells = [
     blocks: [{ t: 'text', md: '讲对了一半。' }, { t: 'view', kind: 'draw', title: '你讲的模型', alt: '一个框', svg: tinySvg('你讲的') }, { t: 'view', kind: 'draw', title: '改过来的模型', alt: '一个框', svg: tinySvg('改过来的'), kept: '9999-01-05T00:00:01Z' }] },
   { id: 'zz-r2', at: '9999-01-06T00:00:00Z', q: '为什么要先说结论？', thread: 'zz-rt', blocks: [{ t: 'text', md: '复述页里的追问。' }] },
 ];
-const qas = col('qa').concat([fixture], notes, retells);
+const longAnswer = '前'.repeat(1200) + '摘要里的线索' + '中'.repeat(1400) + '左邻选中的词右邻' + '后'.repeat(1100);
+const parent = { id: 'zz-long', at: '9999-01-07T00:00:00Z', q: '长回答', blocks: [{ t: 'text', md: longAnswer }] };
+const qas = col('qa').concat([fixture, parent], notes, retells);
 const DATA = { qa: qas };
 const KINDS = ['draw', 'steps', 'tree', 'web', 'flow', 'compare', 'cause', 'analogy', 'layers', 'instance', 'timeline', 'scale', 'formula'];
 
 const probe = `<script>
 window.__VL_DATA = ${JSON.stringify(DATA).replace(/</g, '\\u003c')};
+const runs = [];
+const saved = new Map();
+window.__VL_DATA.db = { doc: (key) => ({ set: (qa) => saved.set(key, qa), delete: () => saved.delete(key) }) };
+window.__VL_DATA.sample = (turns, opts) => new Promise((resolve, reject) => {
+  runs.push({ prompt: turns[0].content, opts, resolve });
+  opts.onText({ text: '{"t":"text","md":"正在写' });
+  opts.signal.addEventListener('abort', () => reject(Object.assign(new Error(), { code: 'cancelled' })));
+});
 window.__VL_ERRORS = [];
 window.__VL_COURSE = ${JSON.stringify(!!readJson(path.join(dir, 'topic.json'))?.course)};
 window.__VL_PARTS = ${JSON.stringify([...new Set(qas.filter((q) => q.lesson && typeof q.lesson === 'object').sort((x, y) => String(x.at).localeCompare(String(y.at))).map((q) => q.lesson.part))])};
@@ -687,9 +697,70 @@ const runner = `<script>
       if (!document.querySelector('#main .qa[data-qa="zz-check"]')) out.push({ where: '删除备注', kind: '删了备注，原来的回答也不见了', detail: '' });
       checkStream('删除备注以后');
     },
+    async () => {
+      const assert = (ok, message) => { if (!ok) throw new Error(message); };
+      const tick = () => new Promise((done) => setTimeout(done, 20));
+      const card = (t) => document.querySelector('#rail .card[data-t="' + t + '"]');
+      const send = (el, q) => {
+        el.value = q;
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+        el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      };
+      const note = async (phrase, question) => {
+        const root = document.querySelector('#qa-zz-long .a');
+        const pos = root.textContent.indexOf(phrase);
+        selectText(root, pos, pos + phrase.length);
+        await tick();
+        document.querySelector('#selbar [data-sb="note"]').click();
+        const input = document.querySelector('#rail .card.on .card-input');
+        send(input, question);
+        return input.dataset.t;
+      };
+      const a = await note('摘要里的线索', '解释第一处');
+      const b = await note('选中的词', '解释第二处');
+      assert(a !== b && runs.length === 2 && document.querySelectorAll('#rail [data-pending]').length === 2, '两张卡片没有同时回答');
+      assert(runs[1].prompt.includes('左邻选中的词右邻'), '提示词缺少长回答深处的上下文');
+      const second = card(b).querySelector('[data-pending]');
+      runs[0].opts.onStatus('在查第一处', true);
+      assert(card(a).querySelector('.status').textContent.includes('在查第一处') &&
+        second === card(b).querySelector('[data-pending]') && !second.textContent.includes('在查第一处'), '两张卡片的流式更新相互干扰');
+      assert(!cardsOverlap(), '同时回答的卡片重叠了');
+      const composer = document.getElementById('ask-input');
+      const status = document.getElementById('ask-status');
+      assert(!composer.disabled && status.textContent.includes('后台有 2 条'), '主页不能输入或后台数量不对');
+      send(card(b).querySelector('textarea'), '同一页再问');
+      assert(runs.length === 2, '同一页重复发出了请求');
+      send(composer, '主页问题');
+      assert(runs.length === 3 && runs[2].prompt.includes('摘要里的线索'), '主页不能同时提问或最近问答的摘要过短');
+      const c = await note('左邻', '第四个并发问题');
+      const d = await note('右邻', '超过四个');
+      assert(runs.length === 4 && card(d).querySelector('textarea').value === '超过四个', '并发上限没有保留第五个问题');
+      card(d).querySelector('[data-cancel]').click();
+      card(a).querySelector('[data-stop-t]').click();
+      await tick();
+      const retry = card(a)?.querySelector('textarea');
+      assert(retry?.value === '解释第一处' && card(a).querySelector('[data-cancel]') && card(b).querySelector('[data-pending]'), '单卡停止后草稿或另一张回答丢失');
+      card(a).click();
+      retry.focus();
+      retry.value += '再补一句';
+      retry.dispatchEvent(new Event('input', { bubbles: true }));
+      retry.setSelectionRange(2, 4);
+      runs[1].resolve({ text: JSON.stringify({ t: 'text', md: '第二张卡已答完' }) });
+      await tick();
+      assert(card(b).textContent.includes('第二张卡已答完') && !card(b).querySelector('[data-pending]') &&
+        [...saved.values()].some((q) => q.thread === b && q.anchor?.text === '选中的词'), '第二张卡没有完成并保存');
+      const focused = document.activeElement;
+      assert(focused === card(a).querySelector('textarea') && focused.value === '解释第一处再补一句' &&
+        focused.selectionStart === 2 && focused.selectionEnd === 4, '后台回答完成后输入框丢了文字、焦点或选区');
+      document.getElementById('btn-stop').click();
+      assert(runs[2].opts.signal.aborted && !runs[3].opts.signal.aborted, '主页停止影响了别的分支');
+      runs[3].resolve({ text: '{"t":"text","md":"答完"}' });
+      await tick();
+      assert(card(c) && !document.querySelector('[data-pending]') && !status.textContent, '并发回答结束后状态未清空');
+    },
   ];
   let i = 0;
-  function next() {
+  async function next() {
     if (i === steps.length) {
       for (const e of window.__VL_ERRORS) out.push({ where: '-', kind: '脚本报错', detail: e });
       const pre = document.createElement('pre');
@@ -698,7 +769,7 @@ const runner = `<script>
       document.body.appendChild(pre);
       return;
     }
-    try { steps[i++](); } catch (e) { out.push({ where: '-', kind: '检查脚本出错', detail: String(e) }); }
+    try { await steps[i++](); } catch (e) { out.push({ where: '-', kind: '检查脚本出错', detail: String(e) }); }
     setTimeout(next, 400);
   }
   setTimeout(next, 2500);
@@ -713,7 +784,7 @@ let total = 0;
 for (const [label, size] of [['宽屏', '1500,900'], ['中等窗口', '1143,1000'], ['大屏', '2048,1100'], ['手机', '390,844']]) {
   let dom = '';
   try {
-    dom = execFileSync(chrome, ['--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check', `--window-size=${size}`, '--virtual-time-budget=20000', '--dump-dom', 'file://' + file],
+    dom = execFileSync(chrome, ['--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check', `--window-size=${size}`, '--virtual-time-budget=30000', '--dump-dom', 'file://' + file],
       { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'ignore'], timeout: 120000 });
   } catch (e) {
     console.error(`${label}：Chrome 没跑完（${e.message.split('\n')[0]}）`);
